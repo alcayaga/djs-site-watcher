@@ -145,10 +145,16 @@ describe('AppleFeatureMonitor', () => {
                 <html>
                 <body>
                     <div class="features" id="apple-tm">
-                        <h4>Apple<sup>TM</sup> Feature iOS 27<sup>1</sup></h4>
+                        <h4>Apple<sup>TM</sup> Feature iOS 27<sup class="footnote">1</sup></h4>
                         <ul>
-                            <li>Spanish (Chile) 2<sup>nd</sup><sup>3</sup></li>
+                            <li>Spanish (Chile) 2<sup>nd</sup><sup class="footnote">3</sup></li>
                             <li>Chile Korean (2-Set)</li>
+                        </ul>
+                    </div>
+                    <div class="features" id="maps-area">
+                        <h4>Maps: Area (km<sup>2</sup>)<sup class="footnote"><a href="#footnote-2">2</a></sup></h4>
+                        <ul>
+                            <li>Chile Area (km<sup>2</sup>)<sup class="footnote">5</sup></li>
                         </ul>
                     </div>
                 </body>
@@ -159,6 +165,10 @@ describe('AppleFeatureMonitor', () => {
                 "AppleTM Feature iOS 27": {
                     regions: ["Spanish (Chile) 2nd", "Chile Korean (2-Set)"],
                     id: "apple-tm",
+                },
+                "Maps: Area (km2)": {
+                    regions: ["Chile Area (km2)"],
+                    id: "maps-area",
                 },
             });
         });
@@ -660,6 +670,10 @@ describe('AppleFeatureMonitor', () => {
                     regions: ["Chile"],
                     id: "protocol-v2",
                 },
+                "Bluetooth5": {
+                    regions: ["Chile"],
+                    id: "bluetooth-5",
+                },
             });
 
             const state = await appleFeatureMonitor.loadState();
@@ -680,6 +694,10 @@ describe('AppleFeatureMonitor', () => {
                 "Protocol v2": {
                     regions: ["Chile"],
                     id: "protocol-v2",
+                },
+                "Bluetooth5": {
+                    regions: ["Chile"],
+                    id: "bluetooth-5",
                 },
             });
         });
@@ -720,12 +738,18 @@ describe('AppleFeatureMonitor', () => {
             expect(storage.write).toHaveBeenCalledWith(appleFeatureMonitor.config.file, expected);
         });
 
-        it('should preserve headings like Protocol v2 across parse, loadState, and compare', async () => {
+        it('should preserve headings with attached digits like Protocol v2 and Bluetooth5 across parse, loadState, and compare', async () => {
             const html = `
                 <html>
                 <body>
                     <div class="features" id="protocol-v2">
                         <h4>Protocol v2<sup class="footnote footnote-number"><a href="#footnote-1">1</a></sup></h4>
+                        <ul>
+                            <li>Chile</li>
+                        </ul>
+                    </div>
+                    <div class="features" id="bluetooth-5">
+                        <h4>Bluetooth5<sup class="footnote footnote-number"><a href="#footnote-2">2</a></sup></h4>
                         <ul>
                             <li>Chile</li>
                         </ul>
@@ -743,6 +767,7 @@ describe('AppleFeatureMonitor', () => {
             appleFeatureMonitor.state = await appleFeatureMonitor.loadState();
             expect(appleFeatureMonitor.state).toEqual({
                 "Protocol v2": { regions: ["Chile"], id: "protocol-v2" },
+                "Bluetooth5": { regions: ["Chile"], id: "bluetooth-5" },
             });
             expect(appleFeatureMonitor.compare(appleFeatureMonitor.parse(html))).toBeNull();
         });

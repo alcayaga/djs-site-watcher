@@ -12,14 +12,16 @@ const logger = require('../utils/logger');
  */
 function isFootnoteElement($, el) {
     const $el = $(el);
-    if ($el.hasClass('footnote') || $el.hasClass('footnote-number') || $el.attr('data-footnote') !== undefined) {
+    if (
+        $el.hasClass('footnote')
+        || $el.hasClass('footnote-number')
+        || $el.attr('data-footnote') !== undefined
+        || $el.attr('role') === 'doc-noteref'
+    ) {
         return true;
     }
-    if ($el.is('a[href*="#footnote"], a[aria-label*="footnote" i]') || $el.find('a[href*="#footnote"], a[aria-label*="footnote" i]').length > 0) {
-        return true;
-    }
-    const text = $el.text().replace(/\s+/g, ' ').trim();
-    return text === '' || /^[\d,\s*†‡§¶-]+$/.test(text);
+    return $el.is('a[href*="#footnote"], a[aria-label*="footnote" i]')
+        || $el.find('a[href*="#footnote"], a[aria-label*="footnote" i]').length > 0;
 }
 
 /**
@@ -48,9 +50,11 @@ function normalizeSavedText(text) {
     return text
         .replace(/\s+/g, ' ')
         .trim()
-        // Strip legacy trailing footnote digits attached to a multi-letter word or parenthesis (e.g. "Summaries3", "Chile5")
-        // while preserving single-letter version/protocol suffixes such as "Protocol v2" or "IPv6".
-        .replace(/([a-z\u00C0-\u024F]{2,}|\))\d+$/u, '$1')
+        // Restrict trailing-digit cleanup to identified legacy Apple footnote artifacts
+        // (e.g. "Apple Intelligence: Notifications: Summaries3", "Chile5", "Spanish (Chile)2")
+        // so legitimate attached digits like "Bluetooth5" or "Protocol v2" are preserved.
+        .replace(/^(Apple Intelligence: Notifications: Summaries|Chile)\d+$/, '$1')
+        .replace(/\)\d+$/, ')')
         // Strip legacy footnote digits between whitespace and a capitalized sentence concatenated across <br> (e.g. "Calling 4This")
         .replace(/\s+\d+(?=[A-Z][a-z])/g, ' ')
         .replace(/\s+/g, ' ')
