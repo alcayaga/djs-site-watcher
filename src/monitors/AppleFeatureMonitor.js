@@ -32,7 +32,7 @@ function isFootnoteElement($, el) {
  */
 function extractTextWithoutFootnotes($, element) {
     const clone = element.clone();
-    clone.find('sup, span.footnote, span.footnote-number, span[data-footnote], a.footnote, a.footnote-number, a[href*="#footnote"], a[aria-label*="footnote" i]').each((_, el) => {
+    clone.find('sup, span.footnote, span.footnote-number, a.footnote, a.footnote-number, [data-footnote], [role="doc-noteref"], a[href*="#footnote"], a[aria-label*="footnote" i]').each((_, el) => {
         if (isFootnoteElement($, el)) {
             $(el).remove();
         }

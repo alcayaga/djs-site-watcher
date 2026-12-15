@@ -199,10 +199,10 @@ describe('AppleFeatureMonitor', () => {
                 <html>
                 <body>
                     <div class="features" id="attr-link-footnotes">
-                        <h4>Feature Name<span data-footnote="note">3</span></h4>
+                        <h4>Feature Name<span data-footnote="note">3</span><span role="doc-noteref">4</span></h4>
                         <ul>
                             <li>Spanish (Chile)<a href="#footnote-3">3</a></li>
-                            <li><a href="#apple-maps-turn">Chile</a><a aria-label="Footnote 4">4</a></li>
+                            <li><a href="#apple-maps-turn">Chile</a><a aria-label="Footnote 4">4</a><a data-footnote="note">5</a></li>
                         </ul>
                     </div>
                 </body>
