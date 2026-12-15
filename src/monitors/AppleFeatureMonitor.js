@@ -5,6 +5,94 @@ const { sanitizeMarkdown } = require('../utils/formatters');
 const logger = require('../utils/logger');
 
 /**
+ * Determines whether a Cheerio element is a footnote marker.
+ * @param {object} $ The Cheerio API instance.
+ * @param {object} el The DOM element to inspect.
+ * @returns {boolean} True if the element is a footnote marker.
+ */
+function isFootnoteElement($, el) {
+    const $el = $(el);
+    if (
+        $el.hasClass('footnote')
+        || $el.hasClass('footnote-number')
+        || $el.attr('data-footnote') !== undefined
+        || $el.attr('role') === 'doc-noteref'
+    ) {
+        return true;
+    }
+    return $el.is('a[href*="#footnote"], a[aria-label*="footnote" i]')
+        || $el.find('a[href*="#footnote"], a[aria-label*="footnote" i]').length > 0;
+}
+
+/**
+ * Extracts normalized plain text from a Cheerio element after stripping footnote markers.
+ * @param {object} $ The Cheerio API instance.
+ * @param {object} element The Cheerio element wrapper.
+ * @returns {string} The cleaned and whitespace-normalized text.
+ */
+function extractTextWithoutFootnotes($, element) {
+    const clone = element.clone();
+    clone.find('sup, span.footnote, span.footnote-number, a.footnote, a.footnote-number, [data-footnote], [role="doc-noteref"], a[href*="#footnote"], a[aria-label*="footnote" i]').each((_, el) => {
+        if (isFootnoteElement($, el)) {
+            $(el).remove();
+        }
+    });
+    return clone.text().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Normalizes whitespace and strips legacy inline footnote artifacts from saved state text.
+ * @param {string} text The raw saved text to normalize.
+ * @returns {string} The normalized text.
+ */
+function normalizeSavedText(text) {
+    if (typeof text !== 'string') return '';
+    return text
+        .replace(/\s+/g, ' ')
+        .trim()
+        // Restrict trailing-digit cleanup to identified legacy Apple footnote artifacts
+        // (e.g. "Apple Intelligence: Notifications: Summaries3", "Chile5", "Spanish (Chile)2")
+        // so legitimate attached digits like "Bluetooth5" or "Protocol v2" are preserved.
+        .replace(/^(Apple Intelligence: Notifications: Summaries|Chile)\d+$/, '$1')
+        .replace(/\)\d+$/, ')')
+        // Strip legacy footnote digits between whitespace and a capitalized sentence concatenated across <br> (e.g. "Calling 4This")
+        .replace(/\s+\d+(?=[A-Z][a-z])/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+/**
+ * Normalizes saved feature state keys and regions, merging duplicate keys safely.
+ * @param {object} rawState The raw state object loaded from storage.
+ * @returns {object} The normalized state object.
+ */
+function normalizeState(rawState) {
+    const normalizedState = {};
+    if (!rawState || typeof rawState !== 'object') return normalizedState;
+
+    for (const key in rawState) {
+        if (!Object.prototype.hasOwnProperty.call(rawState, key)) continue;
+        const entry = rawState[key];
+        if (!entry || typeof entry !== 'object') continue;
+
+        const normalizedKey = normalizeSavedText(key);
+        const newRegions = (Array.isArray(entry.regions) ? entry.regions : []).map(normalizeSavedText);
+
+        if (normalizedState[normalizedKey]) {
+            const existingRegions = normalizedState[normalizedKey].regions;
+            normalizedState[normalizedKey].regions = Array.from(new Set([...existingRegions, ...newRegions]));
+        } else {
+            normalizedState[normalizedKey] = {
+                id: entry.id,
+                regions: Array.from(new Set(newRegions))
+            };
+        }
+    }
+
+    return normalizedState;
+}
+
+/**
  * Monitor for Apple Feature availability in various regions.
  * Extends the base Monitor class to provide specific logic for parsing, comparing, and notifying about new features or regions.
  */
@@ -31,14 +119,14 @@ class AppleFeatureMonitor extends Monitor {
                 const heading = $(section).find('h2, h3, h4').first();
                 if (heading.length === 0) return;
                 
-                const featureName = heading.text().replace(/\s+/g, ' ').trim();
+                const featureName = extractTextWithoutFootnotes($, heading);
                 if (!featureName || featureName === 'Apple Footer' || featureName === 'Shop and Learn') return;
                 
                 const featureId = $(section).attr('id') || heading.attr('id') || $(section).parent().attr('id');
 
                 const regions = [];
                 $(section).find('li').each((_, li) => {
-                    const region = $(li).text().replace(/\s+/g, ' ').trim();
+                    const region = extractTextWithoutFootnotes($, $(li));
                     if (keywords.length === 0 || keywords.some(keyword => region.toLowerCase().includes(keyword.toLowerCase()))) {
                         regions.push(region);
                     }
@@ -289,20 +377,7 @@ class AppleFeatureMonitor extends Monitor {
             try {
                 const fsExtra = require('fs-extra');
                 const rawLegacyState = await fsExtra.readJSON('./config/apple_features.json');
-                for (const key in rawLegacyState) {
-                    const normalizedKey = key.replace(/\s+/g, ' ').trim();
-                    const newRegions = (rawLegacyState[key].regions || []).map(r => r.replace(/\s+/g, ' ').trim());
-                    
-                    if (legacyState[normalizedKey]) {
-                        const existingRegions = legacyState[normalizedKey].regions;
-                        legacyState[normalizedKey].regions = Array.from(new Set([...existingRegions, ...newRegions]));
-                    } else {
-                        legacyState[normalizedKey] = {
-                            id: rawLegacyState[key].id,
-                            regions: Array.from(new Set(newRegions))
-                        };
-                    }
-                }
+                legacyState = normalizeState(rawLegacyState);
             } catch (err) {
                 logger.error('Failed to read legacy apple_features.json during migration: %s', err.message);
                 this.isMigrationPending = true;
@@ -330,32 +405,13 @@ class AppleFeatureMonitor extends Monitor {
             this.isFreshInstall = true;
         }
         
-        // Strictly normalize the loaded state to safeguard against legacy data artifacts.
-        // The old parser saved feature names and regions containing non-breaking spaces (\xA0) 
-        // directly from Apple's website (e.g. "Apple\xA0Intelligence"). The new parser strictly 
-        // normalizes these to standard spaces. If we don't normalize the loaded state here, 
-        // compare() will treat the newly parsed standard-spaced features as brand new "additions" 
-        // and the old non-breaking space features as "removals", causing massive phantom 
-        // notification spam (especially if the bot is run on an unmigrated settings file).
-        // We also merge regions for duplicate keys to prevent data loss if two legacy keys 
+        // Strictly normalize the loaded state to safeguard against legacy data artifacts:
+        // 1. Non-breaking spaces (\xA0) saved directly from Apple's website.
+        // 2. Legacy inline footnote numbers baked into feature names and regions prior to
+        //    footnote stripping (e.g. "Summaries3", "Chile5", "Calling 4This...").
+        // We also merge regions for duplicate keys to prevent data loss if two legacy keys
         // normalize to the exact same string.
-        const normalizedState = {};
-        for (const key in state) {
-            const normalizedKey = key.replace(/\s+/g, ' ').trim();
-            const newRegions = (state[key].regions || []).map(r => r.replace(/\s+/g, ' ').trim());
-            
-            if (normalizedState[normalizedKey]) {
-                const existingRegions = normalizedState[normalizedKey].regions;
-                normalizedState[normalizedKey].regions = Array.from(new Set([...existingRegions, ...newRegions]));
-            } else {
-                normalizedState[normalizedKey] = {
-                    id: state[key].id,
-                    regions: Array.from(new Set(newRegions))
-                };
-            }
-        }
-        
-        return normalizedState;
+        return normalizeState(state);
     }
 }
 

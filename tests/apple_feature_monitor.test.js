@@ -94,6 +94,127 @@ describe('AppleFeatureMonitor', () => {
             const parsedData = appleFeatureMonitor.parse(html);
             expect(parsedData).toEqual({});
         });
+
+        it('should strip footnote markers from feature headings and regions', () => {
+            const iosHtml = `
+                <html>
+                <body>
+                    <div class="features" id="apple-intelligence-notifications-summaries">
+                        <h2 class="typography-headline">Apple&nbsp;Intelligence: Notifications: Summaries<sup data-footnote="numbered-news-entertainment-apps" class="footnote footnote-number"><a href="#footnote-4" aria-label="Footnote 4" data-modal-close="">4</a></sup></h2>
+                        <ul>
+                            <li>Spanish (Chile)<sup class="footnote footnote-number"><a href="#footnote-2" aria-label="Footnote 2">2</a></sup></li>
+                            <li>Spanish (Latin America)</li>
+                        </ul>
+                    </div>
+                </body>
+                </html>
+            `;
+            expect(appleFeatureMonitor.parse(iosHtml)).toEqual({
+                "Apple Intelligence: Notifications: Summaries": {
+                    regions: ["Spanish (Chile)", "Spanish (Latin America)"],
+                    id: "apple-intelligence-notifications-summaries",
+                },
+            });
+
+            const watchOsHtml = `
+                <html>
+                <body>
+                    <div class="section-content" id="communications-international-emergency">
+                        <div class="table-heading">
+                            <h2><span class="typography-label">Communications:</span> International Emergency Calling&nbsp;<sup class="footnote footnote-number"><a href="#footnote-4" aria-label="Footnote 4">4</a></sup><br>This feature is available when traveling abroad to the following countries and regions.</h2>
+                        </div>
+                        <div class="table-body">
+                            <ul>
+                                <li>Chile<sup class="footnote footnote-number"><a href="#footnote-5" aria-label="Footnote 5">5</a></sup></li>
+                            </ul>
+                        </div>
+                    </div>
+                </body>
+                </html>
+            `;
+            expect(appleFeatureMonitor.parse(watchOsHtml)).toEqual({
+                "Communications: International Emergency Calling This feature is available when traveling abroad to the following countries and regions.": {
+                    regions: ["Chile"],
+                    id: "communications-international-emergency",
+                },
+            });
+        });
+
+        it('should preserve non-footnote superscripts and legitimate numbers in headings and regions', () => {
+            const html = `
+                <html>
+                <body>
+                    <div class="features" id="apple-tm">
+                        <h4>Apple<sup>TM</sup> Feature iOS 27<sup class="footnote">1</sup></h4>
+                        <ul>
+                            <li>Spanish (Chile) 2<sup>nd</sup><sup class="footnote">3</sup></li>
+                            <li>Chile Korean (2-Set)</li>
+                        </ul>
+                    </div>
+                    <div class="features" id="maps-area">
+                        <h4>Maps: Area (km<sup>2</sup>)<sup class="footnote"><a href="#footnote-2">2</a></sup></h4>
+                        <ul>
+                            <li>Chile Area (km<sup>2</sup>)<sup class="footnote">5</sup></li>
+                        </ul>
+                    </div>
+                </body>
+                </html>
+            `;
+            const parsedData = appleFeatureMonitor.parse(html);
+            expect(parsedData).toEqual({
+                "AppleTM Feature iOS 27": {
+                    regions: ["Spanish (Chile) 2nd", "Chile Korean (2-Set)"],
+                    id: "apple-tm",
+                },
+                "Maps: Area (km2)": {
+                    regions: ["Chile Area (km2)"],
+                    id: "maps-area",
+                },
+            });
+        });
+
+        it('should not detect changes in compare() when only footnote numbers change', () => {
+            const buildHtml = (headingNum, regionNum) => `
+                <html>
+                <body>
+                    <div class="features" id="apple-intelligence-notifications-summaries">
+                        <h4>Apple&nbsp;Intelligence: Notifications: Summaries<sup class="footnote footnote-number"><a href="#footnote-${headingNum}">${headingNum}</a></sup></h4>
+                        <ul>
+                            <li>Spanish (Chile)<sup class="footnote footnote-number"><a href="#footnote-${regionNum}">${regionNum}</a></sup></li>
+                            <li>Spanish (Latin America)</li>
+                        </ul>
+                    </div>
+                </body>
+                </html>
+            `;
+
+            appleFeatureMonitor.state = appleFeatureMonitor.parse(buildHtml(3, 5));
+            const newData = appleFeatureMonitor.parse(buildHtml(4, 6));
+
+            expect(appleFeatureMonitor.compare(newData)).toBeNull();
+        });
+
+        it('should strip attribute-only and link-only footnote markers without removing normal section links', () => {
+            const html = `
+                <html>
+                <body>
+                    <div class="features" id="attr-link-footnotes">
+                        <h4>Feature Name<span data-footnote="note">3</span><span role="doc-noteref">4</span></h4>
+                        <ul>
+                            <li>Spanish (Chile)<a href="#footnote-3">3</a></li>
+                            <li><a href="#apple-maps-turn">Chile</a><a aria-label="Footnote 4">4</a><a data-footnote="note">5</a></li>
+                        </ul>
+                    </div>
+                </body>
+                </html>
+            `;
+            expect(appleFeatureMonitor.parse(html)).toEqual({
+                "Feature Name": {
+                    regions: ["Spanish (Chile)", "Chile"],
+                    id: "attr-link-footnotes",
+                },
+            });
+        });
     });
 
     // Test compare method
@@ -525,6 +646,130 @@ describe('AppleFeatureMonitor', () => {
             const state = await appleFeatureMonitor.loadState();
             expect(state).toEqual(expectedState);
             expect(storage.write).toHaveBeenCalledWith(appleFeatureMonitor.config.file, expectedState);
+        });
+
+        it('should normalize legacy footnote artifacts in standard loadState() and preserve legitimate numbers', async () => {
+            const fs = require('fs');
+            jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+
+            const storage = require('../src/storage');
+            storage.read = jest.fn().mockResolvedValue({
+                "Apple Intelligence: Notifications: Summaries3": {
+                    regions: ["Spanish (Chile)", "Spanish (Latin America)"],
+                    id: "apple-intelligence-notifications-summaries",
+                },
+                "Communications: International Emergency Calling 4This feature is available when traveling abroad to the following countries and regions.": {
+                    regions: ["Chile5", "Spanish (Chile)2"],
+                    id: "communications-international-emergency",
+                },
+                "Feature 1": {
+                    regions: ["Region 1", "iOS 27", "Tamil (Tamil99)", "USB4", "IPv6"],
+                    id: "feature-1",
+                },
+                "Protocol v2": {
+                    regions: ["Chile"],
+                    id: "protocol-v2",
+                },
+                "Bluetooth5": {
+                    regions: ["Chile"],
+                    id: "bluetooth-5",
+                },
+            });
+
+            const state = await appleFeatureMonitor.loadState();
+
+            expect(state).toEqual({
+                "Apple Intelligence: Notifications: Summaries": {
+                    regions: ["Spanish (Chile)", "Spanish (Latin America)"],
+                    id: "apple-intelligence-notifications-summaries",
+                },
+                "Communications: International Emergency Calling This feature is available when traveling abroad to the following countries and regions.": {
+                    regions: ["Chile", "Spanish (Chile)"],
+                    id: "communications-international-emergency",
+                },
+                "Feature 1": {
+                    regions: ["Region 1", "iOS 27", "Tamil (Tamil99)", "USB4", "IPv6"],
+                    id: "feature-1",
+                },
+                "Protocol v2": {
+                    regions: ["Chile"],
+                    id: "protocol-v2",
+                },
+                "Bluetooth5": {
+                    regions: ["Chile"],
+                    id: "bluetooth-5",
+                },
+            });
+        });
+
+        it('should merge duplicate keys when legacy migration strips footnotes and NBSPs', async () => {
+            appleFeatureMonitor.name = 'AppleFeature:iOS';
+            appleFeatureMonitor.config.file = './config/apple_features_ios.json';
+
+            const fs = require('fs');
+            jest.spyOn(fs, 'existsSync').mockImplementation((path) => {
+                if (path === appleFeatureMonitor.config.file) return false;
+                if (path === './config/apple_features.json') return true;
+                return false;
+            });
+
+            const fsExtra = require('fs-extra');
+            jest.spyOn(fsExtra, 'readJSON').mockResolvedValue({
+                "Apple\xA0Intelligence: Notifications: Summaries3": {
+                    regions: ["Spanish\xA0(Chile)"],
+                    id: "summaries",
+                },
+                "Apple Intelligence: Notifications: Summaries": {
+                    regions: ["Spanish (Latin America)"],
+                    id: "summaries-new",
+                },
+            });
+            const storage = require('../src/storage');
+            storage.write = jest.fn().mockResolvedValue();
+
+            const state = await appleFeatureMonitor.loadState();
+            const expected = {
+                "Apple Intelligence: Notifications: Summaries": {
+                    regions: ["Spanish (Chile)", "Spanish (Latin America)"],
+                    id: "summaries",
+                },
+            };
+            expect(state).toEqual(expected);
+            expect(storage.write).toHaveBeenCalledWith(appleFeatureMonitor.config.file, expected);
+        });
+
+        it('should preserve headings with attached digits like Protocol v2 and Bluetooth5 across parse, loadState, and compare', async () => {
+            const html = `
+                <html>
+                <body>
+                    <div class="features" id="protocol-v2">
+                        <h4>Protocol v2<sup class="footnote footnote-number"><a href="#footnote-1">1</a></sup></h4>
+                        <ul>
+                            <li>Chile</li>
+                        </ul>
+                    </div>
+                    <div class="features" id="bluetooth-5">
+                        <h4>Bluetooth5<sup class="footnote footnote-number"><a href="#footnote-2">2</a></sup></h4>
+                        <ul>
+                            <li>Chile</li>
+                        </ul>
+                    </div>
+                </body>
+                </html>
+            `;
+            const parsed = appleFeatureMonitor.parse(html);
+
+            const fs = require('fs');
+            jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+            const storage = require('../src/storage');
+            storage.read = jest.fn().mockResolvedValue(parsed);
+
+            appleFeatureMonitor.state = await appleFeatureMonitor.loadState();
+            expect(appleFeatureMonitor.state).toEqual({
+                "Protocol v2": { regions: ["Chile"], id: "protocol-v2" },
+                "Bluetooth5": { regions: ["Chile"], id: "bluetooth-5" },
+            });
+            expect(appleFeatureMonitor.compare(appleFeatureMonitor.parse(html))).toBeNull();
         });
 
         it('should return empty changes in compare() when isFreshInstall is true to prevent spam', () => {
